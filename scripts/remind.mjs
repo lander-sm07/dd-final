@@ -1,6 +1,6 @@
 // Sends your Discord reminders. GitHub runs this every hour (see .github/workflows/reminders.yml).
 //
-//   ☀️ 07:00  Morning overview: overdue, today, tomorrow, next 3 days, exams in the next 7 days
+//   ☀️ 07:30  Morning overview: overdue, today, tomorrow, next 3 days, exams in the next 7 days
 //   🌙 19:00  Heads-up for everything due tomorrow
 //   ⏰ 3 hours before a deadline (deadlines without a time count as 23:59)
 //
@@ -10,7 +10,7 @@
 
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, DISCORD_WEBHOOK_URL, DISCORD_USER_ID, DASHBOARD_URL, DRY_RUN } = process.env;
 const TZ = "Europe/Brussels";
-const MORNING = [7, 12];   // send the overview once, at the first run from 07:00 (Brussels time)
+const MORNING = ["07:30", "12:00"]; // send the overview once, at the first run from 07:30 (Brussels time)
 const EVENING = [19, 23];
 const FINAL_CALL_HOURS = 3;
 
@@ -23,7 +23,7 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY || (!DISCORD_WEBHOOK_URL && !DRY_RUN)
 function parts(date) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .formatToParts(date).map((x) => [x.type, x.value]));
-  return { ymd: `${p.year}-${p.month}-${p.day}`, hour: +p.hour };
+  return { ymd: `${p.year}-${p.month}-${p.day}`, hour: +p.hour, hm: `${p.hour}:${p.minute}` };
 }
 function zonedToUtc(ymd, hm) {
   const [y, m, d] = ymd.split("-").map(Number), [h, mi] = hm.split(":").map(Number);
@@ -68,7 +68,7 @@ const section = (name, list, color, showDate = false) => list.length ? [{ title:
 
 // ── main ──
 const now = process.env.FAKE_NOW ? new Date(process.env.FAKE_NOW) : new Date(); // FAKE_NOW is for testing
-const { ymd: today, hour } = parts(now);
+const { ymd: today, hour, hm } = parts(now);
 const tomorrow = addDaysYmd(today, 1);
 const tasks = (await sb("tasks?status=neq.done&due_date=not.is.null&select=*&order=due_date.asc,due_time.asc.nullslast")) || [];
 const byDue = (a, b) => (a.due_date + (a.due_time || "23:59")).localeCompare(b.due_date + (b.due_time || "23:59"));
@@ -77,7 +77,7 @@ let sent = 0;
 
 // 1. Morning overview
 const FORCE = process.env.FORCE_DIGEST === "true";
-if (FORCE || (hour >= MORNING[0] && hour < MORNING[1] && (await getMeta("last_digest")) !== today)) {
+if (FORCE || (hm >= MORNING[0] && hm < MORNING[1] && (await getMeta("last_digest")) !== today)) {
   const d = (t) => dayDiff(t.due_date, today);
   const overdue = tasks.filter((t) => d(t) < 0 && d(t) >= -14);
   const dueToday = tasks.filter((t) => d(t) === 0);

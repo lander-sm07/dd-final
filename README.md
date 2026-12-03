@@ -7,7 +7,7 @@ A clean dashboard for all your deadlines, exams and to-dos, with reminders on yo
 - **Quick add**: type `SKIL report friday 23:59` and it works out the course, day and time
 - **Calendar** page (click a day to add something), **Exam planner**, **New on Canvas** tab, weather for Nijlen, light and dark mode
 - **Discord reminders**:
-  - ☀️ 07:00 overview: overdue, today, tomorrow, next few days, and exams this week
+  - ☀️ 07:30 overview: overdue, today, tomorrow, next few days, and exams this week
   - 🌙 19:00 heads-up for everything due tomorrow
   - ⏰ 3 hours before a deadline (no time = 23:59)
 
@@ -71,13 +71,13 @@ A clean dashboard for all your deadlines, exams and to-dos, with reminders on yo
 1. In Supabase, open **SQL Editor**, paste `supabase/002_v2.sql` and click **Run**.
 2. For the **New on Canvas** tab: in Canvas go to **Calendar → Calendar Feed**, copy the link and add it on GitHub as the secret `CANVAS_ICS_URL`. The hourly job then reads your Canvas assignments. The first run just takes note of what's already there; after that, new assignments show up in the tab (no Discord messages).
 
-## Reliable reminders at 7:00 (cron-job.org)
-GitHub's own hourly schedule is "best effort": it often runs hours late or skips runs, so the 7:00 overview can be missed. A free service, cron-job.org, can start the reminder job on time instead.
+## Reliable reminders at 7:30 (cron-job.org)
+GitHub's own hourly schedule is "best effort": it often runs hours late or skips runs, so the 7:30 overview can be missed. A free service, cron-job.org, can start the reminder job on time instead.
 1. **GitHub token:** your profile picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
    Name it `cron-job reminders`, choose an expiration (max. 1 year, set a calendar reminder to renew it), set **Repository access → Only select repositories → dd-final**, and under **Permissions → Repository permissions** set **Actions** to **Read and write**. Click **Generate token** and copy it.
 2. **cron-job.org:** make a free account, then **Create cronjob**:
    - URL: `https://api.github.com/repos/lander-sm07/dd-final/actions/workflows/reminders.yml/dispatches`
-   - Schedule: every hour, at minute 0 (time zone Europe/Brussels)
+   - Schedule: every hour at minute **30** (time zone Europe/Brussels), so the 07:30 run sends the morning overview
    - Advanced → Request method: **POST**
    - Advanced → Headers: `Authorization` = `Bearer YOUR_TOKEN`, `Accept` = `application/vnd.github+json`, `Content-Type` = `application/json`
    - Advanced → Request body: `{"ref":"main","inputs":{"force_digest":"false"}}`
