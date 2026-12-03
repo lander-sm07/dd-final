@@ -33,11 +33,17 @@ const PALETTE = ["#3B9BFF", "#7C9CFF", "#2EC4B6", "#F6AD55", "#F687B3", "#48BB78
 const KIND = { deadline: { label: "Deadline", icon: "doc" }, exam: { label: "Exam", icon: "cap" }, todo: { label: "To-do", icon: "todo" } };
 const QUOTES = ["Keep going, you're doing great. 💙", "Small steps every day.", "Done is better than perfect.", "Future you says thanks.", "One task at a time."];
 const EXAM_COLOR = "var(--exam)";
+const STAGES = [
+  { k: 0, label: "Not started", short: "–" },
+  { k: 1, label: "Summarized", verb: "Summarize", short: "S", color: "var(--st1)" },
+  { k: 2, label: "Studied", verb: "Study", short: "St", color: "var(--st2)" },
+  { k: 3, label: "Revised", verb: "Revise", short: "R", color: "var(--st3)" },
+];
 const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
 // ── State ─────────────────────────────────────────────────────────
 const S = {
-  store: null, tasks: [], courses: [], notes: [], study: [], settings: {}, canvas: [],
+  store: null, tasks: [], courses: [], notes: [], study: [], settings: {}, canvas: [], chapters: [],
   view: localStorage.getItem("dd-view") || "dashboard",
   calMonth: startOfDay(new Date()), selectedDay: null, todoTab: "open", weekOffset: 0,
   bigMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1), bigSelected: null,
@@ -50,6 +56,28 @@ const byDue = (a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999
 const open = () => S.tasks.filter((t) => t.status !== "done");
 const mondayOf = (d) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
 const newCanvas = () => S.canvas.filter((c) => !c.seen);
+const chaptersOf = (course) => S.chapters.filter((c) => c.course === course).sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, undefined, { numeric: true }));
+function chapterStats(course) {
+  const ch = chaptersOf(course);
+  return { total: ch.length, s1: ch.filter((c) => c.stage >= 1).length, s2: ch.filter((c) => c.stage >= 2).length, s3: ch.filter((c) => c.stage >= 3).length, ch };
+}
+function stageBar(course, h = 8) {
+  const st = chapterStats(course);
+  if (!st.total) return "";
+  const seg = (n, color, label) => (n ? `<i style="width:${(n / st.total) * 100}%;background:${color}" title="${n} ${label}"></i>` : "");
+  return `<div class="stage-bar" style="height:${h}px">${seg(st.s3, STAGES[3].color, "revised")}${seg(st.s2 - st.s3, STAGES[2].color, "studied")}${seg(st.s1 - st.s2, STAGES[1].color, "summarized")}</div>`;
+}
+function stageLine(course) {
+  const st = chapterStats(course);
+  if (!st.total) return "";
+  return `<div class="stage-legend"><b>${st.total} chapter${st.total === 1 ? "" : "s"}</b>
+    <span><i style="background:${STAGES[1].color}"></i>${st.s1} summarized</span><span><i style="background:${STAGES[2].color}"></i>${st.s2} studied</span><span><i style="background:${STAGES[3].color}"></i>${st.s3} revised</span></div>`;
+}
+function blockText(b) {
+  const titles = (b.chapter_ids || []).map((id) => S.chapters.find((c) => c.id === id)?.title).filter(Boolean);
+  const what = titles.length ? `${b.stage ? STAGES[b.stage].verb + " " : ""}${titles.join(", ")}` : (b.stage ? STAGES[b.stage].verb : "");
+  return [what, b.topic].filter(Boolean).join(" · ");
+}
 const fmtRange = (a, b) => a.getMonth() === b.getMonth()
   ? `${a.getDate()} – ${b.getDate()} ${b.toLocaleDateString("en-GB", { month: "short" })}`
   : `${a.getDate()} ${a.toLocaleDateString("en-GB", { month: "short" })} – ${b.getDate()} ${b.toLocaleDateString("en-GB", { month: "short" })}`;
@@ -86,8 +114,8 @@ async function boot() {
   }
 }
 async function loadAll() {
-  [S.tasks, S.courses, S.notes, S.study, S.settings, S.canvas] = await Promise.all([
-    S.store.getTasks(), S.store.getCourses(), S.store.getNotes(), S.store.getStudy(), S.store.getSettings(), S.store.getCanvas(),
+  [S.tasks, S.courses, S.notes, S.study, S.settings, S.canvas, S.chapters] = await Promise.all([
+    S.store.getTasks(), S.store.getCourses(), S.store.getNotes(), S.store.getStudy(), S.store.getSettings(), S.store.getCanvas(), S.store.getChapters(),
   ]);
 }
 
@@ -148,6 +176,7 @@ function banners() {
   if (S.store.mode === "demo") b += `<div class="banner">✨ Demo mode: your data is saved in this browser only. Connect Supabase (see the setup guide) to sync with your phone.
     <button class="btn btn-ghost btn-sm" data-action="reset-demo">Reset demo data</button></div>`;
   if (S.store.missing) b += `<div class="banner">🛠️ Almost there: run <b>supabase/002_v2.sql</b> in the Supabase SQL Editor to switch on the exam planner and the Canvas tab.</div>`;
+  else if (S.store.noChapters) b += `<div class="banner">🛠️ Almost there: run <b>supabase/003_chapters.sql</b> in the Supabase SQL Editor to switch on chapters.</div>`;
   return b;
 }
 
@@ -244,7 +273,7 @@ function studyItem(b) {
   const d = parseYmd(b.date);
   return `<div class="agenda-item study ${b.done ? "past" : ""}" style="--c:${courseColor(b.course)}" data-action="block" data-id="${b.id}">
     <div class="when"><b>${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getDate()}</b>Study</div>
-    <div class="what"><div>📖 ${esc(b.course || "Study")}${b.topic ? `: ${esc(b.topic)}` : ""}</div><small>Exam planner${b.done ? " · done" : ""}</small></div></div>`;
+    <div class="what"><div>📖 ${esc(b.course || "Study")}${blockText(b) ? `: ${esc(blockText(b))}` : ""}</div><small>Exam planner${b.done ? " · done" : ""}</small></div></div>`;
 }
 
 function weekCard() {
@@ -339,7 +368,7 @@ function coursesStrip() {
     <div class="courses-strip">${S.courses.map((c) => {
       const n = open().filter((t) => t.course === c.name).length;
       return `<div class="course-pill"><span class="sw" style="background:${c.color}"></span>
-        <div class="nm"><div>${esc(c.name)}</div><small>${n} open</small></div>
+        <div class="nm"><div>${esc(c.name)}</div><small>${n} open${chapterStats(c.name).total ? ` · ${chapterStats(c.name).s3}/${chapterStats(c.name).total} revised` : ""}</small>${stageBar(c.name, 4)}</div>
         ${c.canvas_url ? `<a class="icon-btn" href="${esc(c.canvas_url)}" target="_blank" rel="noopener" title="Open Canvas">${ic("ext", 14)}</a>` : ""}</div>`;
     }).join("") || `<div class="empty">No courses yet.</div>`}</div>`;
 }
@@ -396,7 +425,7 @@ function evHtml(t) {
   return `<div class="ev ${t.kind === "exam" ? "exam" : ""} ${t.status === "done" ? "done" : ""}" style="--c:${t.kind === "exam" ? EXAM_COLOR : courseColor(t.course)}" data-action="edit" data-id="${t.id}" title="${esc(t.title)}">${t.due_time ? fmtTime(t.due_time) + " " : ""}${t.kind === "exam" ? "🎓 " : ""}${esc(t.title)}</div>`;
 }
 function blockEv(b) {
-  return `<div class="ev study ${b.done ? "done" : ""}" style="--c:${courseColor(b.course)}" data-action="block" data-id="${b.id}" title="Study: ${esc(b.course)} ${esc(b.topic)}">📖 ${esc(b.course || "Study")}${b.topic ? ": " + esc(b.topic) : ""}</div>`;
+  return `<div class="ev study ${b.done ? "done" : ""}" style="--c:${courseColor(b.course)}" data-action="block" data-id="${b.id}" title="Study: ${esc(b.course)} ${esc(blockText(b))}">📖 ${esc(b.course || "Study")}${blockText(b) ? ": " + esc(blockText(b)) : ""}</div>`;
 }
 function viewCalendar() {
   const m = S.bigMonth, start = mondayOf(m), today = ymd(new Date());
@@ -417,7 +446,7 @@ function viewCalendar() {
     const { tasks, blocks } = dayEvents(S.bigSelected);
     panel = `<div class="card day-panel"><div class="card-head"><h2>${longDate(S.bigSelected)}</h2>
       <button class="btn btn-primary btn-sm" data-action="add" data-date="${S.bigSelected}">${ic("plus", 14)} Add on this day</button></div>
-      <div class="list">${tasks.map((t) => taskRow(t, { showKind: true })).join("") + blocks.map((b) => `<div class="row" data-action="block" data-id="${b.id}"><span class="kind-ico" style="background:${courseColor(b.course)}">📖</span><div class="body"><div class="title">${esc(b.course || "Study")}${b.topic ? ": " + esc(b.topic) : ""}</div><div class="meta">Exam planner${b.done ? " · done" : ""}</div></div></div>`).join("")
+      <div class="list">${tasks.map((t) => taskRow(t, { showKind: true })).join("") + blocks.map((b) => `<div class="row" data-action="block" data-id="${b.id}"><span class="kind-ico" style="background:${courseColor(b.course)}">📖</span><div class="body"><div class="title">${esc(b.course || "Study")}${blockText(b) ? ": " + esc(blockText(b)) : ""}</div><div class="meta">Exam planner${b.done ? " · done" : ""}</div></div></div>`).join("")
       || `<div class="empty">Nothing planned on this day.</div>`}</div></div>`;
   }
   return `<div class="page-head"><div><h1>Calendar</h1><p>${isMobile() ? "Tap a day to see it or add something." : "Click a day to add something on that date. Click an item to edit it."}</p></div>
@@ -454,7 +483,8 @@ function viewPlanner() {
     return `<div class="plan-course" style="--c:${courseColor(n)}"><b>${esc(n)}</b>
       <small>${ex ? `🎓 ${fmtShort(ex.due_date)} · ${dl < 0 ? "done" : dl === 0 ? "today!" : `in ${dl} day${dl === 1 ? "" : "s"}`}` : "No exam in this period"}</small>
       <small>${done}/${bl.length} study blocks done</small>
-      <div class="bar-track"><div class="bar-fill" style="width:${bl.length ? (done / bl.length) * 100 : 0}%"></div></div></div>`;
+      ${chapterStats(n).total ? `${stageBar(n, 6)}<small>${chapterStats(n).s1} summarized · ${chapterStats(n).s2} studied · ${chapterStats(n).s3} revised / ${chapterStats(n).total}</small>`
+        : `<div class="bar-track"><div class="bar-fill" style="width:${bl.length ? (done / bl.length) * 100 : 0}%"></div></div>`}</div>`;
   }).join("");
   // grid
   let rows = "", wk = mondayOf(parseYmd(start)), n = 1;
@@ -467,13 +497,13 @@ function viewPlanner() {
         <div class="d"><span>${d.getDate()}${d.getDate() === 1 || i === 0 ? " " + d.toLocaleDateString("en-GB", { month: "short" }) : ""}</span></div>
         ${ex.map((e) => `<div class="exam-tag" data-action="edit" data-id="${e.id}">🎓 ${esc(e.course || e.title)}</div>`).join("")}
         ${bl.map((b) => `<div class="block ${b.done ? "done" : ""}" style="--c:${courseColor(b.course)}" data-action="block" data-id="${b.id}">
-          <input type="checkbox" ${b.done ? "checked" : ""} data-action="block-toggle" data-id="${b.id}" title="Done"><span><b>${esc(b.course || "")}</b>${b.topic ? (b.course ? ": " : "") + esc(b.topic) : ""}</span></div>`).join("")}
+          <input type="checkbox" ${b.done ? "checked" : ""} data-action="block-toggle" data-id="${b.id}" title="Done"><span><b>${esc(b.course || "")}</b>${blockText(b) ? (b.course ? ": " : "") + esc(blockText(b)) : ""}</span></div>`).join("")}
       </div>`;
     }
     rows += `<div class="plan-week"><div class="wk"><b>Week ${n}</b>${fmtRange(wk, addDays(wk, 6))}</div>${cells}</div>`;
     wk = addDays(wk, 7); n++;
   }
-  return `<div class="page-head"><div><h1>Exam planner</h1><p>Plan what to study on which day. Exams you've added as tasks show up in pink.</p></div>
+  return `<div class="page-head"><div><h1>Exam planner</h1><p>Plan what to study on which day, per course and chapter. Exams you've added as tasks show up in pink.</p></div>
       <div class="actions">
         <label class="toggle">From <input class="input" type="date" id="plan-start" value="${start}" style="width:auto"></label>
         <label class="toggle">to <input class="input" type="date" id="plan-end" value="${end}" style="width:auto"></label>
@@ -487,38 +517,139 @@ function viewPlanner() {
 
 function studyModal(b = {}) {
   const isNew = !b.id;
+  let course = b.course || "", stage = b.stage || 2, picked = new Set(b.chapter_ids || []);
+  const hasChapters = !S.store.noChapters;
   modal(`<h2>${isNew ? "Plan study" : "Edit study block"}</h2>
     <form id="study-form">
       <div class="field-row">
         <div class="field"><label>Day</label><input class="input" type="date" name="date" required value="${esc(b.date)}"></div>
-        <div class="field"><label>Course</label><input class="input" name="course" list="course-list2" value="${esc(b.course)}" placeholder="Pick a course">
-          <datalist id="course-list2">${S.courses.map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist></div></div>
-      <div class="field"><label>What to study</label><input class="input" name="topic" value="${esc(b.topic)}" placeholder="e.g. Modules 4–7, revise, practice exam"></div>
-      <label class="toggle"><input type="checkbox" name="done" ${b.done ? "checked" : ""}> Done</label>
+        <div class="field"><label>Course</label><select class="select" name="course" required>
+          <option value="">Pick a course…</option>${S.courses.map((c) => `<option ${c.name === course ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div></div>
+      ${hasChapters ? `<div class="field"><label>What will you do?</label><div class="seg" id="stage-seg">${[1, 2, 3].map((k) => `<button type="button" data-k="${k}" class="${stage === k ? "active" : ""}">${STAGES[k].verb}</button>`).join("")}</div></div>
+      <div class="field"><label>Chapters <span id="ch-count" style="font-weight:400"></span></label><div class="ch-pick" id="ch-pick"></div></div>` : ""}
+      <div class="field"><label>Note (optional)</label><input class="input" name="topic" value="${esc(b.topic)}" placeholder="e.g. practice exam, make flashcards"></div>
+      <label class="toggle"><input type="checkbox" name="done" ${b.done ? "checked" : ""}> Done${hasChapters ? " (moves the chosen chapters up to this step)" : ""}</label>
       <div class="modal-actions">
         ${isNew ? "" : `<button type="button" class="btn btn-danger left" id="del-study">${ic("trash", 14)} Delete</button>`}
         <button type="button" class="btn btn-ghost" id="cancel">Cancel</button>
         <button class="btn btn-primary">${isNew ? "Add" : "Save"}</button></div>
     </form>`, (w) => {
+    const paintPick = () => {
+      const box = w.querySelector("#ch-pick");
+      if (!box) return;
+      const ch = chaptersOf(course);
+      box.innerHTML = !course ? `<div class="hint">Pick a course first.</div>`
+        : ch.length ? ch.map((c) => `<label class="${picked.has(c.id) ? "on" : ""}"><input type="checkbox" data-ch="${c.id}" ${picked.has(c.id) ? "checked" : ""}>
+            <span class="dot" style="background:${c.stage ? STAGES[c.stage].color : "var(--line-strong)"}" title="${STAGES[c.stage].label}"></span>${esc(c.title)}</label>`).join("")
+        : `<div class="hint">No chapters for ${esc(course)} yet. Add them under Courses → Chapters.</div>`;
+      w.querySelector("#ch-count").textContent = picked.size ? `· ${picked.size} selected` : "";
+      box.querySelectorAll("[data-ch]").forEach((cb) => (cb.onchange = () => { cb.checked ? picked.add(cb.dataset.ch) : picked.delete(cb.dataset.ch); paintPick(); }));
+    };
+    paintPick();
+    w.querySelector("[name=course]").onchange = (e) => { course = e.target.value; picked = new Set(); paintPick(); };
+    w.querySelectorAll("#stage-seg button").forEach((btn) => (btn.onclick = () => { stage = +btn.dataset.k; w.querySelectorAll("#stage-seg button").forEach((x) => x.classList.toggle("active", x === btn)); }));
     w.querySelector("#cancel").onclick = closeModal;
-    if (isNew) setTimeout(() => w.querySelector("[name=course]").focus(), 50);
+    if (isNew && !course) setTimeout(() => w.querySelector("[name=course]").focus(), 50);
     w.querySelector("#del-study")?.addEventListener("click", async () => {
-      if (!(await confirmDialog({ title: "Delete study block?", message: `“${b.course || "Study"}${b.topic ? ": " + b.topic : ""}” will be removed.`, confirmText: "Delete", danger: true }))) return;
+      if (!(await confirmDialog({ title: "Delete study block?", message: `“${b.course || "Study"}${blockText(b) ? ": " + blockText(b) : ""}” will be removed.`, confirmText: "Delete", danger: true }))) return;
       await S.store.deleteStudy(b.id); S.study = S.study.filter((x) => x.id !== b.id); render();
     });
     w.querySelector("#study-form").onsubmit = async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
-      const data = { date: f.get("date"), course: f.get("course").trim() || null, topic: f.get("topic").trim() || null, done: f.get("done") === "on" };
+      const data = { date: f.get("date"), course: course || null, topic: f.get("topic").trim() || null, done: f.get("done") === "on",
+        ...(hasChapters ? { chapter_ids: [...picked].filter((id) => chaptersOf(course).some((c) => c.id === id)), stage } : {}) };
       closeModal();
       try {
-        await ensureCourse(data.course);
         const row = await S.store.saveStudy(isNew ? data : { id: b.id, ...data });
         S.study = isNew ? [...S.study, row] : S.study.map((x) => (x.id === b.id ? row : x));
+        if (row.done && (isNew || !b.done)) await applyBlockDone(row);
         render();
       } catch (er) { toast("Couldn't save: " + er.message); }
     };
   });
+}
+
+// When a study block is ticked off, its chapters move up to that step (never down).
+async function applyBlockDone(block) {
+  if (!block.stage || !block.chapter_ids?.length) return;
+  let n = 0;
+  for (const id of block.chapter_ids) {
+    const ch = S.chapters.find((c) => c.id === id);
+    if (ch && ch.stage < block.stage) { Object.assign(ch, await S.store.updateChapter(id, { stage: block.stage })); n++; }
+  }
+  if (n) toast(`${n} chapter${n === 1 ? "" : "s"} marked as ${STAGES[block.stage].label.toLowerCase()} ✅`);
+}
+
+// ── Chapters (per course) ─────────────────────────────────────────
+function expandChapterInput(text) {
+  const out = [];
+  for (const raw of text.split(/\n|;/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.match(/^(.*?)(\d+)\s*(?:-|–|to|t\/m|tot)\s*(\d+)\s*$/i);
+    if (m && +m[3] >= +m[2] && +m[3] - +m[2] <= 60) {
+      const prefix = m[1].trim() || "Chapter";
+      for (let i = +m[2]; i <= +m[3]; i++) out.push(`${prefix} ${i}`);
+    } else out.push(line);
+  }
+  return out;
+}
+function chaptersModal(courseName) {
+  const color = courseColor(courseName);
+  const body = () => {
+    const ch = chaptersOf(courseName);
+    return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><span class="sw-dot" style="background:${color}"></span><h2 style="margin:0">${esc(courseName)} · chapters</h2>
+        <button class="icon-btn" style="margin-left:auto" data-ch-close title="Close">${ic("x", 14)}</button></div>
+      ${ch.length ? `${stageLine(courseName)}${stageBar(courseName, 8)}` : `<p class="msg" style="margin:6px 0 0">Add the chapters or modules of this course, then track each one: <b>Summarized → Studied → Revised</b>.</p>`}
+      <div class="ch-list">${ch.map((c, i) => `<div class="ch-row" data-id="${c.id}">
+          <div class="ch-move"><button type="button" class="icon-btn mini" data-ch-up="${c.id}" ${i === 0 ? "disabled" : ""} title="Move up">${ic("left", 11)}</button><button type="button" class="icon-btn mini" data-ch-down="${c.id}" ${i === ch.length - 1 ? "disabled" : ""} title="Move down">${ic("right", 11)}</button></div>
+          <input class="ch-title" value="${esc(c.title)}" data-ch-title="${c.id}" aria-label="Chapter name">
+          <div class="stage-seg">${STAGES.map((st) => `<button type="button" data-ch-stage="${c.id}" data-k="${st.k}" class="${c.stage === st.k ? "active" : ""}" style="--sc:${st.color || "var(--dim)"}" title="${st.label}">${st.k ? st.label : "–"}</button>`).join("")}</div>
+          <button type="button" class="icon-btn" data-ch-del="${c.id}" title="Delete">${ic("trash", 13)}</button></div>`).join("")}</div>
+      <div class="ch-add"><textarea class="input" id="ch-new" rows="2" placeholder="Add chapters: type “Chapter 1-9”, “Module 4-7” or paste a list (one per line)"></textarea>
+        <button type="button" class="btn btn-primary" data-ch-add>${ic("plus", 14)} Add</button></div>`;
+  };
+  modal(`<div id="ch-body">${body()}</div>`, (w) => {
+    const box = w.querySelector("#ch-body");
+    const redraw = () => { const keep = w.querySelector("#ch-new")?.value || ""; box.innerHTML = body(); w.querySelector("#ch-new").value = keep; render(); };
+    box.addEventListener("click", async (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      try {
+        if (t.hasAttribute("data-ch-close")) { closeModal(); return; }
+        if (t.dataset.chStage) {
+          const c = S.chapters.find((x) => x.id === t.dataset.chStage);
+          Object.assign(c, await S.store.updateChapter(c.id, { stage: +t.dataset.k })); redraw();
+        } else if (t.dataset.chDel) {
+          const c = S.chapters.find((x) => x.id === t.dataset.chDel);
+          if (!(await confirmDialog({ title: "Delete chapter?", message: `“${c.title}” will be removed from ${courseName}.`, confirmText: "Delete", danger: true }))) return;
+          await S.store.deleteChapter(c.id); S.chapters = S.chapters.filter((x) => x.id !== c.id); redraw();
+        } else if (t.dataset.chUp || t.dataset.chDown) {
+          const list = chaptersOf(courseName), i = list.findIndex((x) => x.id === (t.dataset.chUp || t.dataset.chDown)), j = t.dataset.chUp ? i - 1 : i + 1;
+          if (j < 0 || j >= list.length) return;
+          [list[i], list[j]] = [list[j], list[i]];
+          for (let k = 0; k < list.length; k++) if (list[k].sort !== k) Object.assign(list[k], await S.store.updateChapter(list[k].id, { sort: k }));
+          redraw();
+        } else if (t.hasAttribute("data-ch-add")) {
+          const titles = expandChapterInput(w.querySelector("#ch-new").value);
+          if (!titles.length) return w.querySelector("#ch-new").focus();
+          const base = chaptersOf(courseName).length;
+          const rows = await S.store.addChapters(titles.map((title, i) => ({ course: courseName, title, sort: base + i, stage: 0 })));
+          S.chapters.push(...rows);
+          w.querySelector("#ch-new").value = ""; redraw();
+          toast(`Added ${rows.length} chapter${rows.length === 1 ? "" : "s"}`);
+        }
+      } catch (er) { toast("Couldn't save: " + er.message); }
+    });
+    box.addEventListener("change", async (e) => {
+      const id = e.target.dataset.chTitle;
+      if (!id || !e.target.value.trim()) return;
+      const c = S.chapters.find((x) => x.id === id);
+      try { Object.assign(c, await S.store.updateChapter(id, { title: e.target.value.trim() })); } catch (er) { toast("Couldn't save: " + er.message); }
+    });
+    box.addEventListener("keydown", (e) => { if (e.target.id === "ch-new" && e.key === "Enter" && !e.shiftKey && !e.target.value.includes("\n")) { e.preventDefault(); w.querySelector("[data-ch-add]").click(); } });
+  }, "wide");
 }
 
 // ── Canvas tab ────────────────────────────────────────────────────
@@ -613,7 +744,10 @@ function viewCourses() {
         <div style="display:flex;justify-content:space-between;align-items:center"><h3>${esc(c.name)}</h3>
           <button class="icon-btn" data-action="edit-course" data-id="${c.id}" title="Edit">${ic("sliders", 14)}</button></div>
         <div style="color:var(--muted);font-size:13px">${ts.length} open · ${ts[0] ? `next: <b style="color:var(--text)">${esc(ts[0].title)}</b> (${relLabel(ts[0].due_date) || "no date"})` : "nothing due"}</div>
+        ${S.store.noChapters ? "" : `<div class="course-chapters" data-action="chapters" data-c="${esc(c.name)}">
+          ${chapterStats(c.name).total ? `${stageLine(c.name)}${stageBar(c.name, 8)}` : `<div class="hint">No chapters yet. Click to add them.</div>`}</div>`}
         <div class="links">
+          ${S.store.noChapters ? "" : `<button class="btn btn-primary btn-sm" data-action="chapters" data-c="${esc(c.name)}">${ic("planner", 13)} Chapters${chapterStats(c.name).total ? ` (${chapterStats(c.name).total})` : ""}</button>`}
           ${c.canvas_url ? `<a class="btn btn-ghost btn-sm" href="${esc(c.canvas_url)}" target="_blank" rel="noopener">🎓 Canvas</a>` : ""}
           ${c.site_url ? `<a class="btn btn-ghost btn-sm" href="${esc(c.site_url)}" target="_blank" rel="noopener">🌐 Course site</a>` : ""}
           <button class="btn btn-ghost btn-sm" data-action="course-tasks" data-c="${esc(c.name)}">View tasks</button></div></div>`;
@@ -733,6 +867,7 @@ function courseModal(c = {}) {
       if (!isNew && c.name !== newName) {
         for (const t of S.tasks.filter((t) => t.course === c.name)) { await S.store.updateTask(t.id, { course: newName }); t.course = newName; }
         for (const b of S.study.filter((b) => b.course === c.name)) { await S.store.saveStudy({ ...b, course: newName }); b.course = newName; }
+        for (const ch of S.chapters.filter((x) => x.course === c.name)) { await S.store.updateChapter(ch.id, { course: newName }); ch.course = newName; }
       }
       S.courses = isNew ? [...S.courses, saved] : S.courses.map((x) => (x.id === c.id ? { ...x, ...saved } : x));
       closeModal(); render();
@@ -850,8 +985,11 @@ document.addEventListener("click", async (e) => {
     case "block-toggle": {
       const b = S.study.find((x) => x.id === id);
       const row = await S.store.saveStudy({ ...b, done: el.checked });
-      S.study = S.study.map((x) => (x.id === id ? row : x)); render(); break;
+      S.study = S.study.map((x) => (x.id === id ? row : x));
+      if (row.done) await applyBlockDone(row);
+      render(); break;
     }
+    case "chapters": chaptersModal(el.dataset.c); break;
     case "cv-seen": markSeen([el.dataset.uid]); break;
     case "cv-all-seen": markSeen(newCanvas().map((c) => c.uid)); break;
     case "cv-add": {
