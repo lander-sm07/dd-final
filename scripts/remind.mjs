@@ -1,6 +1,6 @@
 // Sends your Discord reminders. GitHub runs this every hour (see .github/workflows/reminders.yml).
 //
-//   ☀️ 08:00  Morning overview: overdue, today, tomorrow, next 3 days, exams in the next 7 days
+//   ☀️ 07:00  Morning overview: overdue, today, tomorrow, next 3 days, exams in the next 7 days
 //   🌙 19:00  Heads-up for everything due tomorrow
 //   ⏰ 3 hours before a deadline (deadlines without a time count as 23:59)
 //
@@ -10,7 +10,7 @@
 
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, DISCORD_WEBHOOK_URL, DISCORD_USER_ID, DASHBOARD_URL, DRY_RUN } = process.env;
 const TZ = "Europe/Brussels";
-const MORNING = [8, 12];   // send the overview between these hours (GitHub cron can run a bit late)
+const MORNING = [7, 12];   // send the overview once, at the first run from 07:00 (Brussels time)
 const EVENING = [19, 23];
 const FINAL_CALL_HOURS = 3;
 
@@ -38,7 +38,8 @@ const nice = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-GB", {
 // ── Supabase REST ──
 const headers = { apikey: SUPABASE_SERVICE_KEY, "Content-Type": "application/json", ...(SUPABASE_SERVICE_KEY.startsWith("sb_") ? {} : { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}` }) };
 async function sb(path, opts = {}) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: { ...headers, ...opts.headers }, ...opts });
+  // headers last, so the API key is never dropped when a call passes its own extra headers
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...opts, headers: { ...headers, ...opts.headers } });
   if (!r.ok) throw new Error(`Supabase ${r.status}: ${await r.text()}`);
   return r.status === 204 ? null : r.json().catch(() => null);
 }
