@@ -2,23 +2,29 @@ name: Discord reminders
 
 on:
   schedule:
-    - cron: "7 * * * *"   # every hour (GitHub may run it a few minutes late, that's normal)
+    - cron: "7 * * * *"   # backup only: GitHub often runs this late or skips it. cron-job.org is the reliable hourly trigger.
   workflow_dispatch:       # lets you press "Run workflow" to test it
     inputs:
       force_digest:
         description: "Send the morning overview now (test)"
         type: boolean
         default: true
+        # cron-job.org calls this with force_digest = false every hour
+
+# Never run two reminder jobs at the same time (prevents double messages)
+concurrency:
+  group: reminders
+  cancel-in-progress: false
 
 jobs:
   remind:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - name: Discord reminders
         run: node scripts/remind.mjs
         env:
