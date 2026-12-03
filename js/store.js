@@ -26,6 +26,7 @@ class LocalStore {
     data.study ||= [];
     data.settings ||= {};
     data.canvas ||= [];
+    data.chapters ||= [];
     this.data = data;
     this.save();
   }
@@ -57,6 +58,10 @@ class LocalStore {
   async setSetting(key, value) { this.data.settings[key] = value; this.save(); }
   async getCanvas() { return structuredClone(this.data.canvas); }
   async updateCanvas(uidv, patch) { const x = this.data.canvas.find((y) => y.uid === uidv); Object.assign(x, patch); this.save(); return x; }
+  async getChapters() { return structuredClone(this.data.chapters).sort((a, b) => a.sort - b.sort); }
+  async addChapters(list) { const rows = list.map((c) => ({ id: uid(), stage: 0, created_at: new Date().toISOString(), ...c })); this.data.chapters.push(...rows); this.save(); return rows; }
+  async updateChapter(id, patch) { const x = this.data.chapters.find((y) => y.id === id); Object.assign(x, patch); this.save(); return { ...x }; }
+  async deleteChapter(id) { this.data.chapters = this.data.chapters.filter((x) => x.id !== id); this.save(); }
   resetDemo() { localStorage.removeItem(this.key); }
 }
 
@@ -92,12 +97,21 @@ class SupabaseStore {
   async getStudy() { return this.soft(this.sb.from("study_plan").select("*").order("date"), []); }
   async saveStudy(b) {
     const { id, user_id, created_at, ...f } = b;
+    if (this.noChapters) { delete f.chapter_ids; delete f.stage; } // 003_chapters.sql not run yet
     if (id) return this.check(await this.sb.from("study_plan").update(f).eq("id", id).select().single());
     return this.check(await this.sb.from("study_plan").insert(f).select().single());
   }
   async deleteStudy(id) { this.check(await this.sb.from("study_plan").delete().eq("id", id)); }
   async getSettings() { const rows = await this.soft(this.sb.from("settings").select("key,value"), []); return Object.fromEntries(rows.map((r) => [r.key, r.value])); }
   async setSetting(key, value) { this.check(await this.sb.from("settings").upsert({ key, value }, { onConflict: "user_id,key" })); }
+  async getChapters() {
+    const { data, error } = await this.sb.from("chapters").select("*").order("sort");
+    if (error) { console.warn(error.message); this.noChapters = true; return []; }
+    return data;
+  }
+  async addChapters(list) { return this.check(await this.sb.from("chapters").insert(list).select()); }
+  async updateChapter(id, patch) { return this.check(await this.sb.from("chapters").update(patch).eq("id", id).select().single()); }
+  async deleteChapter(id) { this.check(await this.sb.from("chapters").delete().eq("id", id)); }
   async getCanvas() { return this.soft(this.sb.from("canvas_items").select("*").order("due_at", { ascending: true, nullsFirst: false }), []); }
   async updateCanvas(uidv, patch) { return this.check(await this.sb.from("canvas_items").update(patch).eq("uid", uidv).select().single()); }
 }
